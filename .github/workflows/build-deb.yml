@@ -3,6 +3,13 @@ name: Build Venetium-iOS (.deb & .ipa)
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: "Runner label (ubuntu-22.04 or self-hosted)"
+        type: choice
+        options:
+          - ubuntu-22.04
+          - self-hosted
+        default: ubuntu-22.04
       pgo:
         description: "Run PGO + order-file second pass (slower, optimized)"
         type: boolean
@@ -16,10 +23,7 @@ permissions:
   contents: write
 
 env:
-  VI_WORK: /home/runner/vi
   VI_ARCH: armv7
-  THEOS: /home/runner/theos
-  CCACHE_DIR: /home/runner/.ccache
   CCACHE_MAXSIZE: 8G
   CCACHE_COMPRESSION: "true"
   CCACHE_COMPRESSIONLEVEL: "6"
@@ -28,8 +32,8 @@ env:
 
 jobs:
   stage-1:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 355
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
+    timeout-minutes: ${{ inputs.runner == 'self-hosted' && 780 || 355 }}
     outputs:
       complete: ${{ steps.run.outputs.complete }}
     steps:
@@ -40,12 +44,13 @@ jobs:
           stage: "1"
           pgo: ${{ inputs.pgo || 'false' }}
           release_tag: ${{ inputs.release_tag || '' }}
+          timeout_minutes: ${{ inputs.runner == 'self-hosted' && '720m' || '280m' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
   stage-2:
     needs: [stage-1]
     if: needs.stage-1.outputs.complete == 'false'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
     timeout-minutes: 355
     outputs:
       complete: ${{ steps.run.outputs.complete }}
@@ -57,12 +62,13 @@ jobs:
           stage: "2"
           pgo: ${{ inputs.pgo || 'false' }}
           release_tag: ${{ inputs.release_tag || '' }}
+          timeout_minutes: "280m"
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
   stage-3:
     needs: [stage-1, stage-2]
     if: needs.stage-1.outputs.complete == 'false' && needs.stage-2.outputs.complete == 'false'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
     timeout-minutes: 355
     outputs:
       complete: ${{ steps.run.outputs.complete }}
@@ -74,12 +80,13 @@ jobs:
           stage: "3"
           pgo: ${{ inputs.pgo || 'false' }}
           release_tag: ${{ inputs.release_tag || '' }}
+          timeout_minutes: "280m"
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
   stage-4:
     needs: [stage-1, stage-2, stage-3]
     if: needs.stage-1.outputs.complete == 'false' && needs.stage-2.outputs.complete == 'false' && needs.stage-3.outputs.complete == 'false'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
     timeout-minutes: 355
     outputs:
       complete: ${{ steps.run.outputs.complete }}
@@ -91,12 +98,13 @@ jobs:
           stage: "4"
           pgo: ${{ inputs.pgo || 'false' }}
           release_tag: ${{ inputs.release_tag || '' }}
+          timeout_minutes: "280m"
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
   stage-5:
     needs: [stage-1, stage-2, stage-3, stage-4]
     if: needs.stage-1.outputs.complete == 'false' && needs.stage-2.outputs.complete == 'false' && needs.stage-3.outputs.complete == 'false' && needs.stage-4.outputs.complete == 'false'
-    runs-on: ubuntu-22.04
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
     timeout-minutes: 355
     outputs:
       complete: ${{ steps.run.outputs.complete }}
@@ -108,4 +116,5 @@ jobs:
           stage: "5"
           pgo: ${{ inputs.pgo || 'false' }}
           release_tag: ${{ inputs.release_tag || '' }}
+          timeout_minutes: "280m"
           github_token: ${{ secrets.GITHUB_TOKEN }}
