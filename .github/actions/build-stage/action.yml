@@ -70,6 +70,7 @@ runs:
           libc6-i386 \
           lib32gcc-s1 \
           lib32stdc++6 \
+          libarchive-tools \
           libxml2 \
           ninja-build \
           perl \
@@ -122,8 +123,22 @@ runs:
     - name: Fetch Chromium 150 source tarball
       shell: bash
       run: |
-        if [ "$(id -u)" -eq 0 ]; then
-          export TAR_OPTIONS="--no-same-owner --no-same-permissions -m"
+        source tools/env.sh
+        if [ "$(id -u)" -eq 0 ] && [ ! -f "$VI_SRC/chrome/VERSION" ]; then
+          mkdir -p "$VI_DOWNLOADS"
+          tarball="chromium-$VI_CHROMIUM_VERSION-lite.tar.xz"
+          base="https://commondatastorage.googleapis.com/chromium-browser-official"
+          if [ ! -f "$VI_DOWNLOADS/$tarball" ]; then
+            curl -fL --retry 10 -C - -o "$VI_DOWNLOADS/$tarball" "$base/$tarball"
+          fi
+          want="$(curl -sfL "$base/$tarball.hashes" | awk '$1 == "sha256" {print $2}')"
+          have="$(sha256sum "$VI_DOWNLOADS/$tarball" | cut -d' ' -f1)"
+          [ "$want" = "$have" ] || { echo "$tarball: sha256 $have, expected $want" >&2; exit 1; }
+          tmp="$VI_WORK/tmp-extract"
+          rm -rf "$tmp" && mkdir -p "$tmp"
+          bsdtar -xf "$VI_DOWNLOADS/$tarball" -C "$tmp"
+          mv "$tmp/chromium-$VI_CHROMIUM_VERSION" "$VI_SRC"
+          rmdir "$tmp"
         fi
         bash tools/fetch-source.sh
         rm -rf "$VI_WORK/dl"/chromium-*.tar.xz
