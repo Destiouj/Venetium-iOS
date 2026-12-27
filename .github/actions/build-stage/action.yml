@@ -1,0 +1,229 @@
+name: Venetium-iOS Build Stage
+description: Runs one time-bounded Chromium 150 armv7 build chunk with ccache, and packages/releases when complete.
+
+inputs:
+  stage:
+    description: "Build stage number"
+    required: true
+  pgo:
+    description: "Whether to run PGO + order-file pass"
+    required: true
+  release_tag:
+    description: "Optional GitHub release tag"
+    required: false
+    default: ""
+  github_token:
+    description: "GitHub token for API calls and release publishing"
+    required: true
+
+outputs:
+  complete:
+    description: "Whether Venetium finished building and was released"
+    value: ${{ steps.build_engine.outputs.complete }}
+
+runs:
+  using: composite
+  steps:
+    - name: Free disk space on runner
+      shell: bash
+      run: |
+        df -h /
+        sudo rm -rf \
+          /usr/share/dotnet \
+          /usr/local/lib/android \
+          /opt/ghc \
+          /opt/hostedtoolcache/CodeQL \
+          /usr/local/share/boost \
+          /usr/local/share/chromium \
+          /usr/local/share/powershell \
+          /var/lib/apt/lists/*
+        docker system prune -af 2>/dev/null || true
+        df -h /
+
+    - name: Install build dependencies
+      shell: bash
+      run: |
+        sudo dpkg --add-architecture i386
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends \
+          build-essential \
+          ccache \
+          curl \
+          dpkg-dev \
+          fakeroot \
+          git \
+          libc6-i386 \
+          lib32gcc-s1 \
+          lib32stdc++6 \
+          libtinfo5 \
+          libxml2 \
+          ninja-build \
+          perl \
+          python3 \
+          rsync \
+          xz-utils \
+          zip
+        ccache --version
+
+    - name: Restore ccache
+      uses: actions/cache/restore@v4
+      with:
+        path: /home/runner/.ccache
+        key: ccache-${{ env.VI_ARCH }}-${{ github.sha }}-s${{ inputs.stage }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ccache-${{ env.VI_ARCH }}-${{ github.sha }}-
+          ccache-${{ env.VI_ARCH }}-
+
+    - name: Install Theos, Linux iOS toolchain, and SDKs (16.5 & 9.3)
+      shell: bash
+      run: |
+        git clone --depth 1 --recursive https://github.com/theos/theos.git "$THEOS"
+        mkdir -p "$THEOS/toolchain" "$THEOS/sdks"
+        curl -fL --retry 5 \
+          https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz \
+          | tar -xJ -C "$THEOS/toolchain/"
+        git clone -q --depth 1 --filter=blob:none --sparse \
+          https://github.com/theos/sdks.git /tmp/theos-sdks
+        git -C /tmp/theos-sdks sparse-checkout set iPhoneOS16.5.sdk iPhoneOS9.3.sdk
+        mv /tmp/theos-sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+        mv /tmp/theos-sdks/iPhoneOS9.3.sdk "$THEOS/sdks/"
+        rm -rf /tmp/theos-sdks
+        ls -la "$THEOS/toolchain/linux/iphone/bin/ld" \
+               "$THEOS/toolchain/linux/iphone/bin/lipo" \
+               "$THEOS/toolchain/linux/iphone/bin/ldid"
+
+    - name: Fetch Chromium 150 source tarball
+      shell: bash
+      run: |
+        bash tools/fetch-source.sh
+        rm -rf "$VI_WORK/dl"/chromium-*.tar.xz
+        df -h /
+
+    - name: Pre-fetch compiler-rt builtins (authenticated) & run setup-tree
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+      run: |
+        source tools/env.sh
+        (cd "$VI_SRC" && python3 tools/clang/scripts/update.py > /dev/null)
+        llvm_rev="$("$VI_CLANG/bin/clang" --version | sed -n 's/.*llvm-project \([0-9a-f]\{40\}\).*/\1/p')"
+        crt="$VI_WORK/compiler-rt/compiler-rt/lib/builtins"
+        mkdir -p "$crt"
+        curl -sfL -H "Authorization: Bearer $GH_TOKEN" \
+          "https://api.github.com/repos/llvm/llvm-project/contents/compiler-rt/lib/builtins?ref=$llvm_rev" |
+          python3 -c 'import json, sys; [print(e["name"]) for e in json.load(sys.stdin) if e["type"] == "file"]' |
+          xargs -P 16 -I{} curl -sfL -o "$crt/{}" \
+            "https://raw.githubusercontent.com/llvm/llvm-project/$llvm_rev/compiler-rt/lib/builtins/{}"
+        echo "$llvm_rev" > "$crt/.vi-rev"
+        bash tools/setup-tree.sh
+        df -h /
+
+    - name: Build libclang_rt.ios.a, apply stock patches, BoringSSL asm, and gn gen
+      shell: bash
+      run: |
+        source tools/env.sh
+        [ -f "$VI_CLANG/lib/clang/23/lib/darwin/libclang_rt.ios.a" ] || \
+          bash tools/build-clang-builtins.sh
+        bash tools/apply-patches.sh
+        bash tools/gen-boringssl-asm.sh
+        bash tools/gen.sh
+        if ! grep -q '^cc_wrapper' "$VI_SRC/$VI_OUT/args.gn"; then
+          printf '\ncc_wrapper = "ccache"\n' >> "$VI_SRC/$VI_OUT/args.gn"
+          (cd "$VI_SRC" && "$VI_GN" gen "$VI_OUT" --root-target=//venetium_ios --root-pattern=//venetium_ios:*)
+        fi
+
+    - name: Build Venetium engine (stage ${{ inputs.stage }}, max 4h40m)
+      id: build_engine
+      shell: bash
+      run: |
+        source tools/env.sh
+        export CCACHE_BASEDIR="$VI_SRC"
+        ccache -z || true
+        set +e
+        timeout --signal=INT 4h40m bash tools/ninja.sh Venetium
+        rc=$?
+        set -e
+        ccache -s || true
+        if [ "$rc" -eq 0 ]; then
+          echo "complete=true" >> "$GITHUB_OUTPUT"
+        elif [ "$rc" -eq 124 ] || [ "$rc" -eq 130 ]; then
+          echo "Stage ${{ inputs.stage }} time slice reached; saving ccache for next stage."
+          echo "complete=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "ninja failed with exit code $rc" >&2
+          exit "$rc"
+        fi
+
+    - name: Save ccache
+      if: always() && (steps.build_engine.outputs.complete == 'true' || steps.build_engine.outputs.complete == 'false')
+      uses: actions/cache/save@v4
+      with:
+        path: /home/runner/.ccache
+        key: ccache-${{ env.VI_ARCH }}-${{ github.sha }}-s${{ inputs.stage }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+    - name: Optional PGO + order-file pass
+      if: steps.build_engine.outputs.complete == 'true' && inputs.pgo == 'true'
+      shell: bash
+      run: |
+        source tools/env.sh
+        export CCACHE_BASEDIR="$VI_SRC"
+        bash tools/pgo-profile.sh
+        bash tools/gen.sh
+        grep -q '^cc_wrapper' "$VI_SRC/$VI_OUT/args.gn" || \
+          printf '\ncc_wrapper = "ccache"\n' >> "$VI_SRC/$VI_OUT/args.gn"
+        (cd "$VI_SRC" && "$VI_GN" gen "$VI_OUT" --root-target=//venetium_ios --root-pattern=//venetium_ios:*)
+        bash tools/ninja.sh Venetium
+        bash tools/order-file.sh
+        bash tools/gen.sh
+        grep -q '^cc_wrapper' "$VI_SRC/$VI_OUT/args.gn" || \
+          printf '\ncc_wrapper = "ccache"\n' >> "$VI_SRC/$VI_OUT/args.gn"
+        (cd "$VI_SRC" && "$VI_GN" gen "$VI_OUT" --root-target=//venetium_ios --root-pattern=//venetium_ios:*)
+        bash tools/ninja.sh Venetium
+
+    - name: Build ad blocker lists, check imports, and package .deb & .ipa
+      if: steps.build_engine.outputs.complete == 'true'
+      id: pkg
+      shell: bash
+      run: |
+        source tools/env.sh
+        export CCACHE_BASEDIR="$VI_SRC"
+        bash tools/build-filters.sh
+        python3 tools/check-imports.py --sdk "$VI_SDK" "$VI_SRC/$VI_OUT/Venetium" || true
+        cd app
+        make package ipa FINALPACKAGE=1 VI_OUT="$VI_SRC/$VI_OUT"
+        ls -lh packages/
+        DEB="$(ls -t packages/*.deb | head -1)"
+        IPA="$(ls -t packages/*.ipa | head -1)"
+        VER="$(sed -n 's/^Version: *//p' control | tr -d '\r')"
+        echo "deb=app/$DEB" >> "$GITHUB_OUTPUT"
+        echo "ipa=app/$IPA" >> "$GITHUB_OUTPUT"
+        echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+    - name: Upload build artifacts
+      if: steps.build_engine.outputs.complete == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: venetium-ios-${{ steps.pkg.outputs.version }}
+        path: |
+          ${{ steps.pkg.outputs.deb }}
+          ${{ steps.pkg.outputs.ipa }}
+
+    - name: Publish GitHub Release
+      if: steps.build_engine.outputs.complete == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+      run: |
+        TAG="${{ inputs.release_tag }}"
+        if [ -z "$TAG" ]; then
+          TAG="v${{ steps.pkg.outputs.version }}"
+        fi
+        DEB="${{ steps.pkg.outputs.deb }}"
+        IPA="${{ steps.pkg.outputs.ipa }}"
+        if gh release view "$TAG" >/dev/null 2>&1; then
+          gh release upload "$TAG" "$DEB" "$IPA" --clobber
+        else
+          gh release create "$TAG" "$DEB" "$IPA" \
+            --title "Venetium ${{ steps.pkg.outputs.version }} for iOS" \
+            --notes "Automated stock armv7 build of Venetium-iOS (${{ steps.pkg.outputs.version }}) from commit ${{ github.sha }}."
+        fi

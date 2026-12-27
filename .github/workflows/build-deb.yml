@@ -1,0 +1,111 @@
+name: Build Venetium-iOS (.deb & .ipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      pgo:
+        description: "Run PGO + order-file second pass (slower, optimized)"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (leave empty to use v<Version> from app/control)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  VI_WORK: /home/runner/vi
+  VI_ARCH: armv7
+  THEOS: /home/runner/theos
+  CCACHE_DIR: /home/runner/.ccache
+  CCACHE_MAXSIZE: 8G
+  CCACHE_COMPRESSION: "true"
+  CCACHE_COMPRESSIONLEVEL: "6"
+  CCACHE_SLOPPINESS: "time_macros,include_file_mtime,include_file_ctime"
+  CCACHE_NOHASHDIR: "true"
+
+jobs:
+  stage-1:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    outputs:
+      complete: ${{ steps.run.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: run
+        uses: ./.github/actions/build-stage
+        with:
+          stage: "1"
+          pgo: ${{ inputs.pgo || 'false' }}
+          release_tag: ${{ inputs.release_tag || '' }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+  stage-2:
+    needs: [stage-1]
+    if: needs.stage-1.outputs.complete == 'false'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    outputs:
+      complete: ${{ steps.run.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: run
+        uses: ./.github/actions/build-stage
+        with:
+          stage: "2"
+          pgo: ${{ inputs.pgo || 'false' }}
+          release_tag: ${{ inputs.release_tag || '' }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+  stage-3:
+    needs: [stage-1, stage-2]
+    if: needs.stage-1.outputs.complete == 'false' && needs.stage-2.outputs.complete == 'false'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    outputs:
+      complete: ${{ steps.run.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: run
+        uses: ./.github/actions/build-stage
+        with:
+          stage: "3"
+          pgo: ${{ inputs.pgo || 'false' }}
+          release_tag: ${{ inputs.release_tag || '' }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+  stage-4:
+    needs: [stage-1, stage-2, stage-3]
+    if: needs.stage-1.outputs.complete == 'false' && needs.stage-2.outputs.complete == 'false' && needs.stage-3.outputs.complete == 'false'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    outputs:
+      complete: ${{ steps.run.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: run
+        uses: ./.github/actions/build-stage
+        with:
+          stage: "4"
+          pgo: ${{ inputs.pgo || 'false' }}
+          release_tag: ${{ inputs.release_tag || '' }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+  stage-5:
+    needs: [stage-1, stage-2, stage-3, stage-4]
+    if: needs.stage-1.outputs.complete == 'false' && needs.stage-2.outputs.complete == 'false' && needs.stage-3.outputs.complete == 'false' && needs.stage-4.outputs.complete == 'false'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    outputs:
+      complete: ${{ steps.run.outputs.complete }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: run
+        uses: ./.github/actions/build-stage
+        with:
+          stage: "5"
+          pgo: ${{ inputs.pgo || 'false' }}
+          release_tag: ${{ inputs.release_tag || '' }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
