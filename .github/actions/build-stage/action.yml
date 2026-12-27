@@ -122,6 +122,9 @@ runs:
     - name: Fetch Chromium 150 source tarball
       shell: bash
       run: |
+        if [ "$(id -u)" -eq 0 ]; then
+          export TAR_OPTIONS="--no-same-owner --no-same-permissions -m"
+        fi
         bash tools/fetch-source.sh
         rm -rf "$VI_WORK/dl"/chromium-*.tar.xz
         df -h /
