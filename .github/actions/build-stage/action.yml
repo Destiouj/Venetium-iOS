@@ -140,7 +140,7 @@ runs:
         export CCACHE_BASEDIR="$VI_SRC"
         ccache -z || true
         set +e
-        timeout --signal=INT 4h40m bash tools/ninja.sh Venetium
+        timeout --signal=INT 280m bash tools/ninja.sh Venetium
         rc=$?
         set -e
         ccache -s || true
