@@ -28,6 +28,7 @@ env:
   CCACHE_COMPRESSION: "true"
   CCACHE_COMPRESSIONLEVEL: "6"
   CCACHE_SLOPPINESS: "time_macros,include_file_mtime,include_file_ctime"
+  CCACHE_COMPILERCHECK: "%compiler% --version"
   CCACHE_NOHASHDIR: "true"
 
 jobs:
