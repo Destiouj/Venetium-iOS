@@ -264,6 +264,9 @@ runs:
         TAG="${{ inputs.release_tag }}"
         if [ -z "$TAG" ]; then
           TAG="v${{ steps.pkg.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            TAG="${TAG}-${GITHUB_SHA::7}"
+          fi
         fi
         DEB="${{ steps.pkg.outputs.deb }}"
         IPA="${{ steps.pkg.outputs.ipa }}"
@@ -271,6 +274,6 @@ runs:
           gh release upload "$TAG" "$DEB" "$IPA" --clobber
         else
           gh release create "$TAG" "$DEB" "$IPA" \
-            --title "Venetium ${{ steps.pkg.outputs.version }} for iOS" \
-            --notes "Automated stock armv7 build of Venetium-iOS (${{ steps.pkg.outputs.version }}) from commit ${{ github.sha }}."
+            --title "Venetium ${{ steps.pkg.outputs.version }} for iOS ($TAG)" \
+            --notes "Automated armv7 build of Venetium-iOS (${{ steps.pkg.outputs.version }}) from commit ${{ github.sha }}."
         fi
