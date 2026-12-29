@@ -16,7 +16,7 @@ index 68d5395..c544cad 100644
  // Field type tracking is only used by TurboFan.
  DEFINE_NEG_IMPLICATION(jitless, track_field_types)
 diff --git a/v8/src/heap/code-range.cc b/v8/src/heap/code-range.cc
-index ca0b174..87b6d15 100644
+index ca0b174..477b09e 100644
 --- a/v8/src/heap/code-range.cc
 +++ b/v8/src/heap/code-range.cc
 @@ -17,6 +17,14 @@
@@ -34,7 +34,7 @@ index ca0b174..87b6d15 100644
  #if defined(V8_OS_WIN64)
  #include "src/diagnostics/unwinding-info-win64.h"
  #endif  // V8_OS_WIN64
-@@ -138,6 +146,65 @@ void CodeRangeAddressHint::NotifyFreedCodeRange(Address code_range_start,
+@@ -138,6 +146,84 @@ void CodeRangeAddressHint::NotifyFreedCodeRange(Address code_range_start,
    recently_freed_[code_range_size].push_back(code_range_start);
  }
  
@@ -63,6 +63,7 @@ index ca0b174..87b6d15 100644
 +};
 +
 +base::BoundedPageAllocator* g_jit_region_allocator = nullptr;
++size_t g_jit_region_mb = 0;
 +
 +}  // namespace
 +
@@ -71,13 +72,25 @@ index ca0b174..87b6d15 100644
 +  CHECK_NULL(g_jit_region_allocator);
 +  // Code pages are aligned as heap pages are (MemoryChunk::FromAddress).
 +  const size_t alignment = NormalPage::kPageSize;
++  const size_t min_size = RoundUp(16 * MB, alignment);
 +  size = RoundUp(size, alignment);
 +  // (Writable and executable now, as the kernel maps such a region only
 +  // so; not at a fixed address, which MAP_JIT refuses; tagged as V8's
-+  // other pages are.)
-+  void* mapped =
-+      mmap(nullptr, size + alignment, PROT_READ | PROT_WRITE | PROT_EXEC,
-+           MAP_PRIVATE | MAP_ANON | MAP_JIT, VM_MAKE_TAG(255), 0);
++  // other pages are. On tight 32-bit address spaces, step down before
++  // falling back to --jitless.)
++  void* mapped = MAP_FAILED;
++  while (size >= min_size) {
++    mapped = mmap(nullptr, size + alignment, PROT_READ | PROT_WRITE | PROT_EXEC,
++                  MAP_PRIVATE | MAP_ANON | MAP_JIT, VM_MAKE_TAG(255), 0);
++    if (mapped != MAP_FAILED) {
++      break;
++    }
++    const size_t next_size = RoundDown(size / 2, alignment);
++    if (next_size >= size) {
++      break;
++    }
++    size = next_size;
++  }
 +  if (mapped == MAP_FAILED) {
 +    return false;
 +  }
@@ -88,6 +101,7 @@ index ca0b174..87b6d15 100644
 +      new JitRegionPageAllocator(), begin, size, alignment,
 +      base::PageInitializationMode::kRecommitOnly,
 +      base::PageFreeingMode::kDiscard);
++  g_jit_region_mb = size / MB;
 +  return true;
 +}
 +
@@ -95,16 +109,21 @@ index ca0b174..87b6d15 100644
 +v8::PageAllocator* JitRegion::page_allocator() {
 +  return g_jit_region_allocator;
 +}
++
++// static
++size_t JitRegion::reserved_mb() {
++  return g_jit_region_mb;
++}
 +#endif  // V8_OS_IOS && V8_HOST_ARCH_32_BIT
 +
  CodeRange::~CodeRange() { Free(); }
  
  // static
 diff --git a/v8/src/heap/code-range.h b/v8/src/heap/code-range.h
-index b42081b..f737e11 100644
+index b42081b..57179cc 100644
 --- a/v8/src/heap/code-range.h
 +++ b/v8/src/heap/code-range.h
-@@ -182,6 +182,30 @@ class CodeRange final : public VirtualMemoryCage {
+@@ -182,6 +182,33 @@ class CodeRange final : public VirtualMemoryCage {
  #endif
  };
  
@@ -120,15 +139,18 @@ index b42081b..f737e11 100644
 +// Its pages are writable and executable from the start and stay so: a
 +// change of their protection, and a decommit (a new mapping in their
 +// place), would make them a plain mapping's. Pages given back are
-+// discarded only. WebAssembly, whose code has reservations of its own, is
-+// not offered then.
++// discarded only. WebAssembly allocates its code from the same region
++// (wasm-code-manager.cc).
 +class V8_EXPORT_PRIVATE JitRegion final : public AllStatic {
 + public:
-+  // Maps the region (V8::Initialize, before any isolate): false where it
-+  // could not be.
++  // Maps the region (V8::Initialize, before any isolate): steps down from
++  // |size| to 16 MB if contiguous address space is tight; false where none
++  // could be mapped.
 +  static bool Reserve(size_t size);
 +  // The code pages' allocator, or nullptr without a region.
 +  static v8::PageAllocator* page_allocator();
++  // The mapped region's size in MB, or 0 without a region.
++  static size_t reserved_mb();
 +};
 +#endif  // V8_OS_IOS && V8_HOST_ARCH_32_BIT
 +
@@ -154,7 +176,7 @@ index e86b17c..0d04480 100644
  
    v8::PageAllocator* trusted_page_allocator;
 diff --git a/v8/src/init/v8.cc b/v8/src/init/v8.cc
-index b13876b..fd87d1a 100644
+index b13876b..1bbd832 100644
 --- a/v8/src/init/v8.cc
 +++ b/v8/src/init/v8.cc
 @@ -22,6 +22,7 @@
@@ -165,38 +187,61 @@ index b13876b..fd87d1a 100644
  #include "src/init/bootstrapper.h"
  #include "src/libsampler/sampler.h"
  #include "src/objects/elements.h"
-@@ -179,6 +180,16 @@ void V8::Initialize() {
+@@ -179,6 +180,35 @@ void V8::Initialize() {
    // it can apply to flag contradictions.
    base::g_abort_mode = ChooseAbortMode();
  
 +#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
-+  // All code in one MAP_JIT region where asked for (code-range.h); where
-+  // it cannot be mapped, no code at all (before the implications, which
-+  // --jitless has many of).
-+  if (v8_flags.jit_region_mb && !v8_flags.jitless &&
-+      !JitRegion::Reserve(v8_flags.jit_region_mb * MB)) {
-+    v8_flags.jitless = true;
++  // All code (JS and WebAssembly) in one MAP_JIT region where asked for
++  // (code-range.h); where it cannot be mapped, no code at all (before the
++  // implications, which --jitless has many of).
++  if (v8_flags.jit_region_mb && !v8_flags.jitless) {
++    if (!JitRegion::Reserve(v8_flags.jit_region_mb * MB)) {
++      v8_flags.jitless = true;
++    } else {
++#if V8_ENABLE_WEBASSEMBLY
++      // Share the single MAP_JIT region cleanly between JS and Wasm: keep
++      // Wasm code reservations modest so JS JIT always has headroom.
++      const size_t half = JitRegion::reserved_mb() / 2;
++      const unsigned wasm_cap_mb =
++          half >= 4 ? static_cast<unsigned>(half) : 4u;
++      if (v8_flags.wasm_max_code_space_size_mb > wasm_cap_mb) {
++        v8_flags.wasm_max_code_space_size_mb = wasm_cap_mb;
++      }
++      if (v8_flags.wasm_max_committed_code_mb > wasm_cap_mb) {
++        v8_flags.wasm_max_committed_code_mb = wasm_cap_mb;
++      }
++      if (v8_flags.wasm_max_initial_code_space_reservation == 0 ||
++          v8_flags.wasm_max_initial_code_space_reservation > 4) {
++        v8_flags.wasm_max_initial_code_space_reservation = 4;
++      }
++#endif  // V8_ENABLE_WEBASSEMBLY
++    }
 +  }
 +#endif
 +
    FlagList::EnforceFlagImplications();
  
    // Initialize the default FlagList::Hash.
-diff --git a/v8/src/wasm/wasm-js.cc b/v8/src/wasm/wasm-js.cc
-index 3df05a5..2e5c7f2 100644
---- a/v8/src/wasm/wasm-js.cc
-+++ b/v8/src/wasm/wasm-js.cc
-@@ -3432,6 +3432,13 @@ void WasmJs::Install(Isolate* isolate) {
-   bool expose_wasm = !i::v8_flags.jitless ||
-                      i::v8_flags.correctness_fuzzer_suppressions ||
-                      i::v8_flags.wasm_jitless;
-+#if V8_OS_IOS && V8_HOST_ARCH_32_BIT
-+  // Nor where all code is in one MAP_JIT region (code-range.h): WebAssembly's
-+  // code has reservations of its own, which such a kernel would not run.
-+  if (i::v8_flags.jit_region_mb) {
-+    expose_wasm = false;
+diff --git a/v8/src/wasm/wasm-code-manager.cc b/v8/src/wasm/wasm-code-manager.cc
+index 24d11c9..b8764a1 100644
+--- a/v8/src/wasm/wasm-code-manager.cc
++++ b/v8/src/wasm/wasm-code-manager.cc
+@@ -2178,8 +2178,15 @@ v8::PageAllocator* GetPageAllocator() {
+     }
+   }
+ #if V8_TARGET_ARCH_32_BIT
+-  // 32-bit iOS has no CodeRange, nor MAP_JIT's one shot (a jailbroken
+-  // device's code pages are mapped and protected as anywhere else).
++#if V8_HOST_ARCH_32_BIT
++  // When running on a single-MAP_JIT kernel (iOS 8+, --jit-region-mb),
++  // allocate Wasm code out of the process's shared MAP_JIT region.
++  if (v8::PageAllocator* jit_region = internal::JitRegion::page_allocator()) {
++    return jit_region;
 +  }
 +#endif
-   if (expose_wasm) {
-     DirectHandle<String> WebAssembly_string = v8_str(isolate, "WebAssembly");
-     JSObject::AddProperty(isolate, global, WebAssembly_string, webassembly,
++  // Otherwise 32-bit iOS has no CodeRange, nor MAP_JIT's one shot (a
++  // jailbroken device's code pages are mapped and protected as anywhere else).
+   return GetPlatformPageAllocator();
+ #else
+   // On iOS, the CodeRange must be initialized and provide a valid page

@@ -52,11 +52,11 @@ CTFontRef CTFontCreateForString(CTFontRef current_font, CFStringRef string,
 VI_HIDDEN CTFontDescriptorRef
 CTFontManagerCreateFontDescriptorFromData(CFDataRef data) {
   VI_SYSTEM(CTFontManagerCreateFontDescriptorFromData);
-  // iOS 7's (its CoreFoundation is 847) makes a descriptor whose traits
-  // crash CoreGraphics when they are read, as Skia reads them of the first
-  // font it makes from data (its scale of weights) at a page's first text:
-  // iOS 7 makes it as iOS 5 and 6 do. (iOS 8's CoreFoundation is 1140.1.)
-  if (real_ && kCFCoreFoundationVersionNumber >= 1140.1) {
+  // iOS 7 and 8 (CoreFoundation 847 and 1140–1145) make a descriptor whose
+  // traits/CGFont copy can crash CoreGraphics (including infinite recursion on
+  // YouTube's web fonts on iOS 8.4.1): make it via CGFont as iOS 5 and 6 do
+  // until iOS 9 (CoreFoundation 1240.1).
+  if (real_ && kCFCoreFoundationVersionNumber >= 1240.0) {
     return real_(data);
   }
   // The font made from the data, registered so that a font made from its

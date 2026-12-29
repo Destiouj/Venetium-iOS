@@ -116,13 +116,17 @@ changes is told with its [release](https://github.com/Computershik73/Venetium-iO
   on an iPad 2, but only 14 on an iPhone 4. A page that takes the last of it is
   closed and loaded again, not the whole browser. Each fix so far is in
   [docs/PORTING-IOS.md](docs/PORTING-IOS.md).
-- **iOS 8 and later** (a user's iPhone 4S on iOS 8.4.1): the kernel runs
-  generated code only in one MAP_JIT region, so V8 puts all its code
-  there; WebAssembly is off on such devices. This is new and not yet run
-  on a device: should Venetium end there, turn *JavaScript JIT* off in the
-  settings (or put an empty file `jitless` into Venetium's folder) and send
-  the log. The log's line "the kernel runs code the process writes only in
-  one MAP_JIT region" (or "does not run code") says which way was taken.
+- **iOS 8 and later** (tested on iPad 3 on iOS 8.4.1; iPhone 4S on iOS 8.4.1):
+  on kernels that run generated code only in one `MAP_JIT` region, V8 puts all
+  JS and WebAssembly code in that single region (64 MB, stepping down to
+  32/16 MB if contiguous address space is tight, with Wasm reservations capped
+  to share headroom with JS JIT). iOS 8 web fonts now use the same `CGFont`
+  path as iOS 7 to avoid CoreGraphics recursion crashes (e.g. on YouTube). If
+  a specific jailbreak still fails under `MAP_JIT`, turning *JavaScript JIT*
+  off in the settings (or placing an empty `jitless` file in Venetium's
+  folder) falls back to the interpreter; the log's line `"the kernel runs code
+  the process writes only in one MAP_JIT region"` (or `"does not run code"`)
+  says which mode was used.
 - **No service workers** on devices of 256 and 512 MB, for want of memory: no
   pages without a network, and a few web apps (Telegram's, say) play a video
   only once all of it is there. A line `--vi-service-workers` in a file `flags`
