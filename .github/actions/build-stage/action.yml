@@ -230,6 +230,7 @@ runs:
       id: pkg
       shell: bash
       run: |
+        chmod +x tools/*.sh
         source tools/env.sh
         export CCACHE_BASEDIR="$VI_SRC"
         chmod +x tools/*.sh
