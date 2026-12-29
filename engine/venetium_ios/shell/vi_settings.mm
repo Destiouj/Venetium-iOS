@@ -869,6 +869,140 @@ std::vector<Link> AboutLinks(NSInteger section) {
 - (instancetype)initWithBrowser:(VIBrowserController*)browser;
 @end
 
+// --- Filter lists -----------------------------------------------------------
+
+@interface VIFilterLists : UITableViewController
+- (instancetype)initWithBrowser:(VIBrowserController*)browser;
+@end
+
+@implementation VIFilterLists {
+  __weak VIBrowserController* _browser;
+  std::vector<venetium::AdBlockListInfo> _lists;
+}
+
+- (instancetype)initWithBrowser:(VIBrowserController*)browser {
+  if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
+    _browser = browser;
+    _lists = venetium::AdBlock::Get()->AvailableLists();
+    self.title = L(@"Filter lists");
+  }
+  return self;
+}
+
+- (void)viewDidLoad {
+  [super viewDidLoad];
+  VIPaintTable(self.tableView);
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)table {
+  return 2;
+}
+
+- (NSString*)tableView:(UITableView*)table
+    titleForHeaderInSection:(NSInteger)section {
+  return section == 0 ? L(@"Filter lists") : L(@"Behavior");
+}
+
+- (NSString*)tableView:(UITableView*)table
+    titleForFooterInSection:(NSInteger)section {
+  if (section == 0) {
+    return L(@"Choose which built-in lists are active. HaGeZi tiers are "
+             @"cumulative (Pro includes Normal and Light). Custom allow.txt, "
+             @"block.txt, and .aubl files in Venetium/blocklists/ are also "
+             @"loaded automatically.");
+  }
+  return [NSString
+      stringWithFormat:L(@"Cancels top-level navigations and pop-ups to "
+                         @"blocked ad or malware domains. Blocked since "
+                         @"Venetium started: %d."),
+                       venetium::AdBlock::Get()->blocked_count()];
+}
+
+- (NSInteger)tableView:(UITableView*)table
+    numberOfRowsInSection:(NSInteger)section {
+  return section == 0 ? static_cast<NSInteger>(_lists.size()) : 1;
+}
+
+- (NSString*)formatListDetail:(const venetium::AdBlockListInfo&)info {
+  if (!info.available) {
+    return L(@"Not bundled");
+  }
+  NSString* sizeStr =
+      info.bytes >= 1024 * 1024
+          ? [NSString stringWithFormat:@"%.1f MB",
+                                       info.bytes / (1024.0 * 1024.0)]
+          : [NSString stringWithFormat:@"%u KB", (info.bytes + 1023) / 1024];
+  if (info.blocks == 0) {
+    return sizeStr;
+  }
+  NSString* countStr =
+      info.blocks >= 1000
+          ? [NSString stringWithFormat:@"%uk", (info.blocks + 500) / 1000]
+          : [NSString stringWithFormat:@"%u", info.blocks];
+  return [NSString stringWithFormat:@"%@ · %@", countStr, sizeStr];
+}
+
+- (UITableViewCell*)tableView:(UITableView*)table
+        cellForRowAtIndexPath:(NSIndexPath*)path {
+  VIStore* store = [VIStore sharedStore];
+  if (path.section == 0) {
+    UITableViewCell* cell = NewCell(UITableViewCellStyleSubtitle);
+    const venetium::AdBlockListInfo& info = _lists[path.row];
+    NSString* listId = [NSString stringWithUTF8String:info.id.c_str()];
+    cell.textLabel.text = [NSString stringWithUTF8String:info.title.c_str()];
+    cell.detailTextLabel.text = [self formatListDetail:info];
+    BOOL enabled = [store.adBlockLists containsObject:listId];
+    cell.accessoryType = (info.available && enabled)
+                             ? UITableViewCellAccessoryCheckmark
+                             : UITableViewCellAccessoryNone;
+    cell.selectionStyle = info.available ? UITableViewCellSelectionStyleBlue
+                                         : UITableViewCellSelectionStyleNone;
+    VIPaintCell(cell);
+    return cell;
+  }
+  UITableViewCell* cell = NewCell(UITableViewCellStyleDefault);
+  cell.textLabel.text = L(@"Block ad redirects & pop-ups");
+  cell.selectionStyle = UITableViewCellSelectionStyleNone;
+  UISwitch* toggle = [[UISwitch alloc] init];
+  toggle.on = store.adBlockMainFrame;
+  [toggle addTarget:self
+                action:@selector(toggledMainFrame:)
+      forControlEvents:UIControlEventValueChanged];
+  cell.accessoryView = toggle;
+  VIPaintCell(cell);
+  return cell;
+}
+
+- (void)toggledMainFrame:(UISwitch*)toggle {
+  [VIStore sharedStore].adBlockMainFrame = toggle.on;
+  [_browser applyAdBlockSettings];
+}
+
+- (void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)path {
+  [table deselectRowAtIndexPath:path animated:YES];
+  if (path.section != 0) {
+    return;
+  }
+  const venetium::AdBlockListInfo& info = _lists[path.row];
+  if (!info.available) {
+    return;
+  }
+  VIStore* store = [VIStore sharedStore];
+  NSString* listId = [NSString stringWithUTF8String:info.id.c_str()];
+  NSMutableArray* lists = [store.adBlockLists mutableCopy];
+  if ([lists containsObject:listId]) {
+    [lists removeObject:listId];
+  } else {
+    [lists addObject:listId];
+  }
+  store.adBlockLists = lists;
+  [_browser applyAdBlockSettings];
+  [table reloadRowsAtIndexPaths:@[ path ]
+               withRowAnimation:UITableViewRowAnimationNone];
+}
+
+@end
+
 namespace {
 
 enum Row {
@@ -880,6 +1014,7 @@ enum Row {
   kDarkTheme,
   kPageZoom,
   kAdBlock,
+  kFilterLists,
   kBlockPopups,
   kJavaScript,
   kImages,
@@ -913,7 +1048,8 @@ const std::vector<Section>& Sections() {
       {kAppearance,
        {kToolbarAtBottom, kHideToolbarOnScroll, kDarkTheme, kPageZoom}},
       {kSiteSettings,
-       {kAdBlock, kBlockPopups, kJavaScript, kImages, kDesktopByDefault}},
+       {kAdBlock, kFilterLists, kBlockPopups, kJavaScript, kImages,
+        kDesktopByDefault}},
       {kPrivacy, {kClearBrowsingData, kCertExceptions}},
       {kEngine, {kJit, kHardwareGraphics, kEngineSwitches, kLog}},
       {kAboutSection, {kAbout}},
@@ -982,10 +1118,10 @@ const std::vector<Section>& Sections() {
   switch (Sections()[section].name) {
     case kSiteSettings:
       return [NSString
-          stringWithFormat:L(@"Ads and trackers are blocked with EasyList and "
-                             @"EasyPrivacy, on every site unless the menu's "
-                             @"“Block ads” is off for it. Blocked "
-                             @"since Venetium started: %d."),
+          stringWithFormat:L(@"Ads, trackers, and ad redirects are blocked "
+                             @"using the selected filter lists, on every site "
+                             @"unless the menu's “Block ads” is off for it. "
+                             @"Blocked since Venetium started: %d."),
                            venetium::AdBlock::Get()->blocked_count()];
     case kEngine:
       // (Why the JIT's switch is off and stays so, where vi_main.cc found
@@ -1066,6 +1202,11 @@ const std::vector<Section>& Sections() {
     case kAdBlock:
       cell.textLabel.text = L(@"Block ads and trackers");
       cell.accessoryView = [self switchFor:row on:store.adBlock];
+      break;
+    case kFilterLists:
+      cell.textLabel.text = L(@"Filter lists");
+      opens([NSString
+          stringWithFormat:@"%lu", (unsigned long)store.adBlockLists.count]);
       break;
     case kBlockPopups:
       cell.textLabel.text = L(@"Block pop-ups");
@@ -1195,6 +1336,9 @@ const std::vector<Section>& Sections() {
       break;
     case kPageZoom:
       [self push:[[VIPageZoomList alloc] initWithBrowser:browser]];
+      break;
+    case kFilterLists:
+      [self push:[[VIFilterLists alloc] initWithBrowser:browser]];
       break;
     case kClearBrowsingData:
       [self push:[[VIClearData alloc] initWithBrowser:browser]];

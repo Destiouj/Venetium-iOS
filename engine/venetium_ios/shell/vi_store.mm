@@ -18,6 +18,8 @@ NSString* const kDesktopSitesKey = @"VIDesktopSites";
 NSString* const kPhoneSitesKey = @"VIPhoneSites";
 NSString* const kDarkThemeKey = @"VIDarkTheme";
 NSString* const kAdBlockOffKey = @"VIAdBlockOff";
+NSString* const kAdBlockListsKey = @"VIAdBlockLists";
+NSString* const kAdBlockMainFrameOffKey = @"VIAdBlockMainFrameOff";
 NSString* const kAdsAllowedHostsKey = @"VIAdsAllowedHosts";
 NSString* const kCertExceptionsKey = @"VICertExceptions";
 NSString* const kToolbarAtBottomKey = @"VIToolbarAtBottom";
@@ -257,6 +259,31 @@ NSString* HostOf(NSString* url) {
 - (void)setAdBlock:(BOOL)adBlock {
   [[NSUserDefaults standardUserDefaults] setBool:!adBlock
                                           forKey:kAdBlockOffKey];
+}
+
+- (NSArray*)adBlockLists {
+  NSArray* lists =
+      [[NSUserDefaults standardUserDefaults] arrayForKey:kAdBlockListsKey];
+  if (lists) {
+    return lists;
+  }
+  return @[ @"easylist", @"ublock", @"hagezi-pro", @"hagezi-tif-mini" ];
+}
+
+- (void)setAdBlockLists:(NSArray*)adBlockLists {
+  [[NSUserDefaults standardUserDefaults]
+      setObject:(adBlockLists ?: @[])
+         forKey:kAdBlockListsKey];
+}
+
+- (BOOL)adBlockMainFrame {
+  return ![[NSUserDefaults standardUserDefaults]
+      boolForKey:kAdBlockMainFrameOffKey];
+}
+
+- (void)setAdBlockMainFrame:(BOOL)adBlockMainFrame {
+  [[NSUserDefaults standardUserDefaults] setBool:!adBlockMainFrame
+                                          forKey:kAdBlockMainFrameOffKey];
 }
 
 - (NSArray*)adsAllowedHosts {

@@ -42,7 +42,8 @@ after-stage::
 	   mkdir -p "$(APP_DIR)/filters" && \
 	   cp "$(VI_OUT)/venetium_filters/filters.indexed" \
 	      "$(VI_OUT)/venetium_filters/version.txt" \
-	      "$(VI_OUT)/venetium_filters/LICENSE.txt" "$(APP_DIR)/filters/"; \
+	      "$(VI_OUT)/venetium_filters/LICENSE.txt" "$(APP_DIR)/filters/" && \
+	   cp "$(VI_OUT)/venetium_filters/"*.aubl "$(APP_DIR)/filters/" 2>/dev/null || true; \
 	 else echo "no ad blocker lists: tools/build-filters.sh"; fi
 	@cp Resources/*.png "$(APP_DIR)/" 2>/dev/null || true
 # The GL programs that pages are drawn with (tools/gl-programs.py).

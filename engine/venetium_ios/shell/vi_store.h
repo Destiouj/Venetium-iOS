@@ -45,6 +45,8 @@
 // The ad blocker (vi_ad_block.h): on for every site unless turned off for
 // all ("Block ads" in the settings) or for one (the menu's).
 @property(nonatomic, assign) BOOL adBlock;
+@property(nonatomic, copy) NSArray* adBlockLists;
+@property(nonatomic, assign) BOOL adBlockMainFrame;
 - (BOOL)adBlockForHost:(NSString*)host;
 - (void)setAdBlock:(BOOL)block forHost:(NSString*)host;
 - (NSArray*)adsAllowedHosts;

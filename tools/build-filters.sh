@@ -58,3 +58,35 @@ printf '%s\n%s\n' "$VERSION" "$CHECKSUM" > "$DEST/version.txt"
 cp "$VI_ROOT/app/filters/LICENSE.txt" "$DEST/LICENSE.txt"
 rm -f "$DEST/filters.unindexed" "$DEST/version.json"
 echo "    $DEST: filters.indexed $(( $(stat -c%s "$DEST/filters.indexed") / 1024 )) KB, checksum $CHECKSUM"
+
+# --- Milla-style AuBL 48-bit domain hash lists (HaGeZi + uBlockOrigin/uAssets) ---
+echo "=== build AuBL domain blocklists (HaGeZi + uBlock Origin)"
+HAGEZI="https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard"
+UASSETS="https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters"
+
+fetch_list() {
+  local name="$1" url="$2"
+  if [ -z "$VI_FILTERS_OFFLINE" ] || [ ! -s "$LISTS/$name" ]; then
+    curl -fsSL --retry 3 -o "$LISTS/$name.new" "$url"
+    mv -f "$LISTS/$name.new" "$LISTS/$name"
+  fi
+}
+
+fetch_list "hagezi-light.txt"    "$HAGEZI/light-onlydomains.txt"
+fetch_list "hagezi-normal.txt"   "$HAGEZI/multi-onlydomains.txt"
+fetch_list "hagezi-pro.txt"      "$HAGEZI/pro-onlydomains.txt"
+fetch_list "hagezi-proplus.txt"  "$HAGEZI/pro.plus-onlydomains.txt"
+fetch_list "hagezi-tif-mini.txt" "$HAGEZI/tif.mini-onlydomains.txt"
+
+for uf in filters badware privacy quick-fixes resource-abuse unbreak; do
+  fetch_list "ublock-$uf.txt" "$UASSETS/$uf.txt"
+done
+
+python3 "$VI_ROOT/tools/build-aubl.py" "HaGeZi Light"             "$DEST/hagezi-light.aubl"    "$LISTS/hagezi-light.txt"
+python3 "$VI_ROOT/tools/build-aubl.py" "HaGeZi Normal"            "$DEST/hagezi-normal.aubl"   "$LISTS/hagezi-normal.txt"
+python3 "$VI_ROOT/tools/build-aubl.py" "HaGeZi Pro"               "$DEST/hagezi-pro.aubl"      "$LISTS/hagezi-pro.txt"
+python3 "$VI_ROOT/tools/build-aubl.py" "HaGeZi Pro++"             "$DEST/hagezi-proplus.aubl"  "$LISTS/hagezi-proplus.txt"
+python3 "$VI_ROOT/tools/build-aubl.py" "HaGeZi Threat Intel Mini" "$DEST/hagezi-tif-mini.aubl" "$LISTS/hagezi-tif-mini.txt"
+python3 "$VI_ROOT/tools/build-aubl.py" "uBlock Origin"            "$DEST/ublock.aubl" \
+  "$LISTS/ublock-filters.txt" "$LISTS/ublock-badware.txt" "$LISTS/ublock-privacy.txt" \
+  "$LISTS/ublock-quick-fixes.txt" "$LISTS/ublock-resource-abuse.txt" "$LISTS/ublock-unbreak.txt"

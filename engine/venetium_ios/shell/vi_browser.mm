@@ -2989,8 +2989,15 @@ CGFloat VIStatusBarInset(UIView* view) {
   for (NSString* host in [store adsAllowedHosts]) {
     sites.insert(base::SysNSStringToUTF8(host));
   }
-  venetium::AdBlock::Get()->SetEnabled(store.adBlock);
-  venetium::AdBlock::Get()->SetAllowedSites(std::move(sites));
+  std::set<std::string> lists;
+  for (NSString* listId in store.adBlockLists) {
+    lists.insert(base::SysNSStringToUTF8(listId));
+  }
+  venetium::AdBlock* adBlock = venetium::AdBlock::Get();
+  adBlock->SetEnabled(store.adBlock);
+  adBlock->SetBlockMainFrame(store.adBlockMainFrame);
+  adBlock->SetAllowedSites(std::move(sites));
+  adBlock->SetEnabledLists(std::move(lists));
 }
 
 - (BOOL)isAdBlockOn {
