@@ -232,6 +232,7 @@ runs:
       run: |
         source tools/env.sh
         export CCACHE_BASEDIR="$VI_SRC"
+        chmod +x tools/*.sh
         bash tools/build-filters.sh
         python3 tools/check-imports.py --sdk "$VI_SDK" "$VI_SRC/$VI_OUT/Venetium" || true
         cd app
