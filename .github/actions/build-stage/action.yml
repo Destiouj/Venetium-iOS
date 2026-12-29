@@ -154,10 +154,10 @@ runs:
         llvm_rev="$("$VI_CLANG/bin/clang" --version | sed -n 's/.*llvm-project \([0-9a-f]\{40\}\).*/\1/p')"
         crt="$VI_WORK/compiler-rt/compiler-rt/lib/builtins"
         mkdir -p "$crt"
-        curl -sfL -H "Authorization: Bearer $GH_TOKEN" \
+        curl -sfL --retry 5 --retry-all-errors --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" \
           "https://api.github.com/repos/llvm/llvm-project/contents/compiler-rt/lib/builtins?ref=$llvm_rev" |
           python3 -c 'import json, sys; [print(e["name"]) for e in json.load(sys.stdin) if e["type"] == "file"]' |
-          xargs -P 16 -I{} curl -sfL -o "$crt/{}" \
+          xargs -P 8 -I{} curl -sfL --retry 5 --retry-all-errors --retry-delay 2 -o "$crt/{}" \
             "https://raw.githubusercontent.com/llvm/llvm-project/$llvm_rev/compiler-rt/lib/builtins/{}"
         echo "$llvm_rev" > "$crt/.vi-rev"
         bash tools/setup-tree.sh
