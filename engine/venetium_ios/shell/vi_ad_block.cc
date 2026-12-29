@@ -165,13 +165,13 @@ bool ParseAublHeader(base::span<const uint8_t> data,
   if (data[0] != 'A' || data[1] != 'u' || data[2] != 'B' || data[3] != 'L') {
     return false;
   }
-  if (ReadBE16(data.subspan(4, 2)) != 1 ||
-      ReadBE16(data.subspan(6, 2)) != kAublHashBytes) {
+  if (ReadBE16(data.subspan(4zu, 2zu)) != 1 ||
+      ReadBE16(data.subspan(6zu, 2zu)) != kAublHashBytes) {
     return false;
   }
-  uint32_t blocks = ReadBE32(data.subspan(8, 4));
-  uint32_t allows = ReadBE32(data.subspan(12, 4));
-  uint32_t checksum = ReadBE32(data.subspan(16, 4));
+  uint32_t blocks = ReadBE32(data.subspan(8zu, 4zu));
+  uint32_t allows = ReadBE32(data.subspan(12zu, 4zu));
+  uint32_t checksum = ReadBE32(data.subspan(16zu, 4zu));
   size_t expected =
       kAublHeader +
       (static_cast<size_t>(blocks) + static_cast<size_t>(allows)) *
@@ -183,7 +183,7 @@ bool ParseAublHeader(base::span<const uint8_t> data,
   if (out_allows) *out_allows = allows;
   if (out_checksum) *out_checksum = checksum;
   if (out_title) {
-    auto title_bytes = data.subspan(24, kAublTitleMax);
+    auto title_bytes = data.subspan(24zu, kAublTitleMax);
     size_t tlen = 0;
     while (tlen < title_bytes.size() && title_bytes[tlen] != 0) {
       ++tlen;
@@ -849,10 +849,10 @@ std::vector<AdBlockListInfo> AdBlock::AvailableLists() {
         if (sz >= static_cast<int64_t>(kAublHeader) && n && *n == kAublHeader) {
           base::span<const uint8_t> h(hdr);
           if (h[0] == 'A' && h[1] == 'u' && h[2] == 'B' && h[3] == 'L' &&
-              ReadBE16(h.subspan(4, 2)) == 1 &&
-              ReadBE16(h.subspan(6, 2)) == kAublHashBytes) {
-            info.blocks = ReadBE32(h.subspan(8, 4));
-            info.allows = ReadBE32(h.subspan(12, 4));
+              ReadBE16(h.subspan(4zu, 2zu)) == 1 &&
+              ReadBE16(h.subspan(6zu, 2zu)) == kAublHashBytes) {
+            info.blocks = ReadBE32(h.subspan(8zu, 4zu));
+            info.allows = ReadBE32(h.subspan(12zu, 4zu));
             info.bytes = static_cast<uint32_t>(sz);
             info.available = true;
           }
